@@ -2888,8 +2888,9 @@
         position: relative;
         max-width: 56rem;
         margin: 0 auto;
-        padding: 14px 8px;
+        padding: clamp(16px, 2.5vw, 26px) clamp(12px, 2.5vw, 26px);
         border-radius: 26px;
+        overflow: hidden;
         background:
           radial-gradient(circle at 50% 45%, rgba(255, 142, 43, 0.14), transparent 62%),
           rgba(16, 8, 6, 0.62);
@@ -2903,11 +2904,66 @@
         max-width: 68rem;
       }
 
+      /* StPageFlip responsive framing viewport & alignment fixes */
+      .tt-flip-viewport {
+        width: 100%;
+        max-width: 820px;
+        margin-inline: auto;
+        position: relative;
+      }
+      .tt-flip-stage.zoomed .tt-flip-viewport {
+        max-width: 980px;
+      }
+      @media (max-width: 639px) {
+        .tt-flip-viewport {
+          max-width: 410px;
+        }
+      }
+
       /* StPageFlip mount container */
       #ttFlipBook {
         width: 100%;
         max-width: 820px;
         margin-inline: auto;
+      }
+      #ttFlipBook.stf__parent {
+        position: relative;
+        display: block;
+        width: 100%;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        max-width: 100% !important;
+        margin-inline: auto;
+        box-sizing: border-box;
+        transition: none !important;
+      }
+      /* Fix page-flip@2.0.7 .sft__wrapper typo & center single covers inside the frame */
+      #ttFlipBook > .stf__wrapper {
+        position: relative;
+        width: 100%;
+        box-sizing: border-box;
+        transform: translate3d(0, 0, 0);
+        transition: none;
+      }
+      #ttFlipBook.tt-pose-ready > .stf__wrapper {
+        transition-property: transform;
+        transition-duration: 0.65s;
+        transition-timing-function: var(--ease-out);
+      }
+      #ttFlipBook.tt-pos-front > .stf__wrapper {
+        transform: translate3d(-25%, 0, 0);
+      }
+      #ttFlipBook.tt-pos-back > .stf__wrapper {
+        transform: translate3d(25%, 0, 0);
+      }
+      #ttFlipBook .stf__block {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+        transition: none !important;
       }
 
       /* Individual StPageFlip Page Styling */
@@ -4622,6 +4678,7 @@
           </div>
 
           <div class="tt-flip-stage tt-fade" id="ttFlipStage">
+            <div class="tt-flip-viewport" id="ttFlipViewport">
             <!-- StPageFlip Container: strictly 10 pages (p0 hard cover, p1..p8 soft pages, p9 hard back cover) -->
             <div id="ttFlipBook" role="region" aria-label="Sách lật trang Tây Tiến 10 trang">
               <!-- 0: Bìa trước (Hard Cover) -->
@@ -4810,6 +4867,7 @@
                   </div>
                 </div>
               </div>
+            </div>
             </div>
 
             <div class="tt-book-controls">
@@ -6128,17 +6186,18 @@
 
         function initStPageFlip() {
           if (!window.St || !window.St.PageFlip || pf) return false;
-          bookEl.classList.remove("tt-fb-mode", "fb-spread", "fb-single");
+          bookEl.classList.remove("tt-fb-mode", "fb-spread", "fb-single", "tt-pos-front", "tt-pos-back", "tt-pose-ready");
           $$(".tt-st-page", bookEl).forEach(function (p) { p.classList.remove("fb-vis", "--left", "--right"); });
+          void bookEl.offsetWidth;
 
           pf = new window.St.PageFlip(bookEl, {
             width: 340,
             height: 480,
             size: "stretch",
-            minWidth: 260,
-            maxWidth: 440,
-            minHeight: 390,
-            maxHeight: 600,
+            minWidth: 265,
+            maxWidth: 490,
+            minHeight: 320,
+            maxHeight: 700,
             showCover: true,
             usePortrait: true,
             mobileScrollSupport: true,
@@ -6151,18 +6210,97 @@
           pf.loadFromHTML($$(".tt-st-page", bookEl));
           if (badgeEl) badgeEl.textContent = "Kéo góc trang để lật";
 
+          var viewportEl = $("#ttFlipViewport") || stageEl;
+          var syncBookPose = function (overrideMode) {
+            if (!pf) return;
+            var isPort = pf.getOrientation() === "portrait";
+            var mode = overrideMode;
+            if (!mode) {
+              var idx = pf.getCurrentPageIndex();
+              if (!isPort && idx === 0) mode = "front";
+              else if (!isPort && idx >= totalPages - 1) mode = "back";
+              else mode = "center";
+            }
+            if (isPort) mode = "center";
+            bookEl.classList.toggle("tt-pos-front", mode === "front");
+            bookEl.classList.toggle("tt-pos-back", mode === "back");
+          };
+
           var updateFromPF = function () {
             var idx = pf.getCurrentPageIndex();
             var isPort = pf.getOrientation() === "portrait";
             syncDots(idx, isPort);
+            syncBookPose();
           };
+
+          var lastBookW = 0, rafUpdateId = 0;
+          var syncBookSize = function (force) {
+            if (!pf || !bookEl) return;
+            var w = Math.round(bookEl.getBoundingClientRect().width);
+            if (!w || (!force && w === lastBookW)) return;
+            lastBookW = w;
+            pf.update();
+            updateFromPF();
+          };
+          var scheduleBookSync = function (force) {
+            if (rafUpdateId) cancelAnimationFrame(rafUpdateId);
+            rafUpdateId = requestAnimationFrame(function () {
+              rafUpdateId = 0;
+              syncBookSize(force);
+            });
+          };
+
+          pf.on("init", function () {
+            syncBookSize(true);
+            requestAnimationFrame(function () { bookEl.classList.add("tt-pose-ready"); });
+          });
           pf.on("flip", updateFromPF);
-          pf.on("changeOrientation", updateFromPF);
+          pf.on("changeOrientation", function () {
+            updateFromPF();
+            scheduleBookSync(true);
+          });
+          pf.on("changeState", function (e) {
+            var st = e && e.data;
+            if (st === "flipping") {
+              if (pf.getOrientation() === "portrait") { syncBookPose("center"); return; }
+              var pc = pf.getPageCollection && pf.getPageCollection();
+              var rd = pf.getRender && pf.getRender();
+              var dir = rd && typeof rd.getDirection === "function" ? rd.getDirection() : null;
+              if (pc && typeof pc.getCurrentSpreadIndex === "function" && typeof pc.getSpread === "function" && dir !== null) {
+                var spreads = pc.getSpread();
+                var curSpread = pc.getCurrentSpreadIndex();
+                var dest = dir === 0 ? curSpread + 1 : curSpread - 1;
+                if (dest <= 0) syncBookPose("front");
+                else if (dest >= spreads.length - 1) syncBookPose("back");
+                else syncBookPose("center");
+              } else {
+                var idx = pf.getCurrentPageIndex();
+                if (idx === 0 && dir === 0) syncBookPose("center");
+                else if (idx === 1 && dir === 1) syncBookPose("front");
+                else if (idx >= totalPages - 3 && idx < totalPages - 1 && dir === 0) syncBookPose("back");
+                else if (idx >= totalPages - 1 && dir === 1) syncBookPose("center");
+              }
+            } else if (st === "read") {
+              syncBookPose();
+            }
+          });
+
           updateFromPF();
+          scheduleBookSync(true);
+          setTimeout(function () {
+            syncBookSize(true);
+            bookEl.classList.add("tt-pose-ready");
+          }, 120);
+
+          if ("ResizeObserver" in window && viewportEl) {
+            var ro = new ResizeObserver(function () { scheduleBookSync(false); });
+            ro.observe(viewportEl);
+          }
+
           ["#enter", "#enterSilent"].forEach(function (sel) {
             var b = $(sel);
             if (b) b.addEventListener("click", function () {
-              setTimeout(function () { if (pf && pf.update) pf.update(); }, 350);
+              setTimeout(function () { syncBookSize(true); }, 350);
             });
           });
           return true;
