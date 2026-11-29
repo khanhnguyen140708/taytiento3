@@ -1,0 +1,257 @@
+[V] Đã đọc file. Đây là kế hoạch thiết kế đầy đủ — giữ nguyên toàn bộ HTML/CSS hiện có trong `index.html`, mở rộng thêm tầng 3D và các section lịch sử mà không phá vỡ hệ thống thiết kế bạn đã dựng.
+
+---
+
+## 1. Đánh giá baseline — những gì đã có
+
+File hiện tại đã là một **editorial dark theme** hoàn chỉnh:
+
+- **Palette**: night `#0d0706` → night-3, crimson `#a81920` / `#cf232b` / `#4e0a0e`, gold `#f5be3b` / `#ffe59c` / `#f5be3b57`, paper `#eddab0` / `#e4c992`, ink `#25130a`.
+- **Typography**: `Dancing Script` (script), `Playfair Display` (heading), `Newsreader` (body), `Be Vietnam Pro` (UI).
+- **Motif**: parchment texture (data-URI JPEG), liquid glass (`--glass-bg`, `--glass-card`, `--glass-border`, `--glass-highlight`), gold-dim glows, LED trail.
+- **Easing**: `--ease-out` (cubic-bezier .16 1 .3 1), `--ease-spring` (.22 1.28 .36 1).
+- **Meta**: mobile-first, `viewport-fit=cover`, `theme-color` = night.
+
+→ **Không đụng vào**: các token `:root`, font links, base body styles. Mọi thứ mới dùng token sẵn có. Nếu cần thêm token, append vào `:root` với prefix `--tt-` để tránh xung đột.
+
+---
+
+## 2. Kiến trúc thông tin (IA)
+
+```
+/
+├── Hero — 3D Book floating (canonical scene)
+├── Bối cảnh lịch sử 1947–1948
+│   ├── Chiến dịch Tây Bắc & sự ra đời Trung đoàn 52
+│   └── Địa bàn hoạt động (Sơn La – Lai Châu – Hòa Bình – biên giới Lào)
+├── Tác giả Quang Dũng (1921–1988)
+├── Hoàn cảnh sáng tác (Phù Lưu Chanh, 1948)
+├── Hành trình đoàn quân — bản đồ tương tác
+├── Tác phẩm
+│   ├── 3D Book — lật trang đọc toàn văn + chú thích
+│   └── Phân tích 4 đoạn (mạch cảm xúc)
+├── Tư liệu — gallery ảnh lịch sử (glass cards)
+├── Timeline 1947 → 1988 → hôm nay
+├── Trích dẫn / cảm nhận
+└── Footer — nguồn tham khảo, credits
+```
+
+Mỗi section là một `<section id="...">` chèn **giữa** hero và footer hiện có. Nếu file hiện tại đã có nội dung trong `<body>`, giữ nguyên thứ tự — chèn bằng comment marker `<!-- TT:SECTION:xxx -->` để dễ định vị.
+
+---
+
+## 3. Hệ thống thiết kế mở rộng (additive)
+
+### 3.1 Token bổ sung
+
+```css
+:root {
+  /* 3D scene */
+  --tt-scene-bg: radial-gradient(
+    ellipse at 50% 40%,
+    #22100b 0%,
+    #170b08 45%,
+    #0d0706 100%
+  );
+  --tt-book-cover: #4e0a0e;          /* bìa da đỏ thẫm */
+  --tt-book-edge: #eddab0;            /* cạnh giấy parchment */
+  --tt-book-gold: #d4a838;            /* chữ vàng kim trên bìa */
+  --tt-book-spine-w: 0.6rem;
+  --tt-page-gutter: 2rem;
+
+  /* motion 3D */
+  --tt-tilt-max: 12deg;
+  --tt-page-turn: 900ms;
+  --tt-ease-book: cubic-bezier(0.65, 0, 0.35, 1);
+}
+```
+
+### 3.2 Quy tắc thị giác
+
+- **Glass layer** dùng cho overlay UI khi 3D book mở (nút điều hướng, chú thích) → `--glass-card` + `--glass-highlight`.
+- **Gold** chỉ dùng cho *interactive affordances* (nút lật trang, chấm timeline active, hotspot bản đồ). Không dùng gold cho text body — giữ `--mist` / `--ivory`.
+- **Crimson** = section accent + hover state của link.
+- **Parchment** = nền giấy trong 3D book (texture hiện có tái sử dụng làm UV map).
+
+---
+
+## 4. Mô hình 3D cuốn sách — spec kỹ thuật
+
+### 4.1 Chọn hướng
+
+| Phương án | Ưu | Nhược | Khi nào chọn |
+|---|---|---|---|
+| **A. CSS 3D + StPageFlip** | Nhẹ (~30KB), SEO tốt, text selectable, a11y tự nhiên | Không xoay tự do, lighting giả lập | Mặc định — đọc nội dung |
+| **B. Three.js + GLTF book** | Xoay 360°, lighting thật, hero ấn tượng | Nặng (~600KB+), text trong 3D khó select | Hero scene + trang bìa |
+| **C. Hybrid** | Hero = Three.js, đọc = CSS flip | Hai codebase | **Khuyến nghị** |
+
+### 4.2 Kiến trúc Hybrid (C)
+
+**Lớp 1 — Hero Three.js (chỉ trang chủ)**
+
+- Scene: 1 cuốn sách đóng, nổi chậm (float y ± 0.05, rotate y 0.3 rad/s slow), ánh sáng point warm `#ff8e2b` + rim gold.
+- Model: **GLTF** (~50KB nén Draco) hoặc **procedural box** nếu muốn zero-asset:
+  - Box geometry (cover + spine + pages block), 3 vật liệu: `MeshStandardMaterial` cover da đỏ (roughness 0.7, metalness 0.05), spine vàng kim emissive nhẹ, page block màu parchment.
+  - Texture bìa: render SVG title "Tây Tiến / Quang Dũng" bằng `Dancing Script` → canvas → `CanvasTexture`.
+- Tương tác: **drag-to-rotate** (OrbitControls giới hạn polar ±30°, disable zoom), **scroll-linked open** — khi user scroll qua hero, cuốn sách tự mở ra (timeline keyframes → rotate cover -110°).
+- Fallback: `prefers-reduced-motion` hoặc WebGL fail → static `<img>` bìa + ảnh parallax.
+
+**Lớp 2 — Reading module (StPageFlip hoặc tương đương)**
+
+- DOM-based flip book, mỗi page là `<div class="tt-page">` chứa HTML thật (giữ được SEO).
+- Kích thước: `min(90vw, 44rem)`, aspect 4:3 mobile → 16:10 desktop.
+- Pages = các bài thơ + chú thích từ vựng + bản đồ scan + ảnh tư liệu.
+- **Gesture**: swipe mobile, click nửa trang desktop, keyboard ←→, `aria-live` announce page turn.
+
+### 4.3 Cấu trúc nội dung book (≥10 trang)
+
+```
+p1  Bìa — title, tác giả, năm sáng tác
+p2  Lời ngỏ / dẫn nhập
+p3  Toàn văn khổ 1 — "Sông Mã xa rồi Tây Tiến ơi!"
+p4  Chú thích khổ 1 (Sông Mã, Phù Lưu Chanh, Mường Hịch…)
+p5  Khổ 2 — "Doanh trại bừng lên hội đuốc hoa"
+p6  Khổ 3 — "Tây Tiến đoàn binh không mọc tóc"
+p7  Khổ 4 — "Rải rác biên cương mồ viễn xứ"
+p8  Bản đồ scan — hành trình đoàn quân
+p9  Ảnh tư liệu — Quang Dũng + đồng đội
+p10 Niên biểu tác phẩm
+```
+
+### 4.4 Hiệu năng & fallback
+
+- Lazy-load Three.js chỉ khi `#hero-3d` vào viewport (`IntersectionObserver`).
+- `navigator.hardwareConcurrency < 4` hoặc `deviceMemory < 4` → bỏ qua WebGL, dùng CSS parallax bìa.
+- GLTF nén Draco + `KHR_mesh_quantization`.
+- `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`.
+- Pause render loop khi tab ẩn (`document.visibilityState`).
+
+---
+
+## 5. Bản đồ tương tác — hành trình đoàn quân
+
+- **Base**: SVG bản đồ Tây Bắc (Sơn La, Lai Châu, Hòa Bình, biên giới Việt–Lào) — vector hand-drawn style khớp parchment.
+- **Points**: 8–12 điểm dừng (Mường Lát, Mộc Châu, Mai Châu, Sầm Nứa, Phù Lưu Chanh…) — pulse gold, hover → glass tooltip.
+- **Line**: dashed gold path animates in khi section vào viewport (`stroke-dashoffset`).
+- **Interact**: click point → scroll đến đoạn thơ / chú thích tương ứng trong book hoặc mở modal glass.
+- **A11y**: mỗi point là `<button>` với `aria-label`, có list fallback dưới map cho screen reader.
+
+---
+
+## 6. Motion & interaction (theo từng section)
+
+| Section | Motion |
+|---|---|
+| Hero 3D | float loop, scroll-open, drag-rotate |
+| Bối cảnh lịch sử | fade-up stagger 80ms, parchment texture parallax |
+| Tác giả | ảnh chân dung grayscale → color on hover (glass frame) |
+| Hoàn cảnh sáng tác | typewriter reveal cho câu thơ dẫn |
+| Bản đồ | stroke draw + pulse markers |
+| 3D Book | StPageFlip, shadow gradient đổi theo hướng lật |
+| Phân tích | accordion glass, gold left-border active |
+| Timeline | horizontal scroll snap mobile, vertical zigzag desktop, line draws on scroll |
+| Footer | tĩnh |
+
+Tất cả bọc trong `@media (prefers-reduced-motion: reduce)` → disable parallax, reduce to opacity fade 200ms.
+
+---
+
+## 7. Responsive
+
+- **Mobile < 640**: hero 3D giảm xuống 320px cao, book 1-page view (không spread), timeline horizontal scroll, map full-width với pinch-zoom optional.
+- **Tablet 640–1024**: book 2-page spread, map 60vh.
+- **Desktop > 1024**: hero 3D 70vh, book 2-page với gutter shadow, timeline vertical zigzag.
+- Container: `max-width: 76rem`, padding `clamp(1.25rem, 5vw, 4rem)`.
+- `safe-area-inset-*` cho notch (đã có `viewport-fit=cover`).
+
+---
+
+## 8. Hiệu năng & SEO
+
+- **LCP target < 2.5s**: ưu tiên hero text render trước, 3D lazy.
+- **CLS ~ 0**: reserve aspect-ratio cho mọi canvas/image.
+- Preload font critical (`Playfair Display 700`, `Newsreader 400`) — đã có `preconnect`.
+- **SEO**:
+  - `<h1>` duy nhất = "Tây Tiến — Quang Dũng"
+  - Schema.org `CreativeWork` cho bài thơ, `Person` cho Quang Dũng
+  - `og:image` = screenshot hero 3D
+  - Nội dung book nằm trong DOM (không phải canvas) → crawlable
+- Image: WebP/AVIF, `loading="lazy"`, `decoding="async"`.
+
+---
+
+## 9. Accessibility
+
+- Contrast: gold trên night ≥ 7:1 (đã đạt), mist trên night-2 ≥ 4.5:1 (kiểm tra section heading).
+- Focus visible: `outline: 2px solid var(--gold); offset: 4px` cho mọi interactive — override `:focus-visible`.
+- Book keyboard: `←/→` turn, `Home/End` first/last, `Space` toggle zoom.
+- Map có `<ul>` fallback ẩn (`sr-only`) liệt kê điểm dừng.
+- 3D canvas có `role="img"` + `aria-label="Mô hình 3D cuốn sách Tây Tiến — kéo để xoay"`.
+
+---
+
+## 10. Tech stack
+
+- **Vanilla HTML/CSS/JS** — giữ file hiện tại là baseline, không thêm framework.
+- **Three.js** (r160+, ESM qua CDN hoặc local) — chỉ load ở hero.
+- **StPageFlip** (hoặc `page-flip` npm) — bundle nhỏ, hoặc tự viết flip bằng CSS 3D (page với `transform-origin: left` + `rotateY`) nếu muốn zero-dep.
+- **IntersectionObserver** cho scroll reveals + lazy sections.
+- **CSS `@layer`** để tổ chức: `layer(base, layout, components, utilities, motion)`.
+- Fonts giữ nguyên (Google Fonts) — không đổi.
+
+---
+
+## 11. Cấu trúc file đề xuất
+
+```
+/
+├── index.html                 ← baseline, chỉ chèn section mới
+├── css/
+│   ├── tokens.css             ← copy :root từ index.html, thêm --tt-*
+│   ├── layout.css
+│   ├── components.css
+│   └── motion.css
+├── js/
+│   ├── hero-3d.js             ← Three.js + GLTF loader
+│   ├── book-flip.js           ← StPageFlip init
+│   ├── map.js                 ← SVG interaction
+│   ├── timeline.js
+│   └── reveal.js              ← IntersectionObserver utils
+├── assets/
+│   ├── models/book.glb        ← optional nếu không procedural
+│   ├── maps/tay-bac.svg
+│   ├── img/                   ← ảnh tư liệu WebP
+│   └── textures/paper.jpg
+├── favicon96x96.png
+└── README.md
+```
+
+> Nếu bạn muốn **single-file** (giữ đúng như hiện tại, mọi thứ trong `index.html`), thì inline JS/CSS với `<script type="module">` ở cuối body và `import` Three.js qua ESM CDN (`https://esm.sh/three@0.160`). Book flip viết tay ~80 dòng CSS 3D thay StPageFlip.
+
+---
+
+## 12. Roadmap triển khai
+
+| Phase | Việc | Output |
+|---|---|---|
+| **P0** | Tách CSS ra file, giữ markup baseline nguyên vẹn | build pass, pixel-perfect |
+| **P1** | Thêm token `--tt-*`, utilities glass/parchment | design system v1.1 |
+| **P2** | Section Bối cảnh + Tác giả + Hoàn cảnh (tĩnh, reveal) | nội dung 3 section |
+| **P3** | Hero 3D book (procedural, drag + scroll-open) | 3D scene + fallback |
+| **P4** | Reading module StPageFlip 10 trang | book đọc được |
+| **P5** | Bản đồ SVG + timeline | 2 module tương tác |
+| **P6** | A11y + perf pass (Lighthouse ≥ 90) | audit report |
+| **P7** | SEO + OG + schema + favicon | publish-ready |
+
+---
+
+## 13. Ràng buộc giữ nguyên
+
+- **Không sửa**: toàn bộ `:root` token gốc, font links, meta tags, mọi section HTML hiện có trong body.
+- **Không đổi**: easing token, palette, texture base64.
+- **Chỉ thêm**: `:root` bổ sung (prefix `--tt-`), `<section>` mới có comment `<!-- TT:SECTION:name -->`, `<script>` cuối body, `<link>` CSS nếu tách file.
+- Nếu phải chạm vào markup cũ để chèn anchor (id, class), dùng `data-*` thay vì đổi class hiện có.
+
+---
+
+Muốn tôi ship phase nào trước? Tôi đề xuất **P2 + P3** — có nội dung lịch sử đứng vững trước, hero 3D khớp sau. Hoặc nếu bạn cần demo nhanh để duyệt visual, tôi làm **P3 trước** (hero book procedural, zero-asset) rồi mới đổ nội dung.
