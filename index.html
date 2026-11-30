@@ -3322,6 +3322,15 @@
         transition: transform 0.25s var(--ease-spring);
       }
       .tt-map-pin::before { content: ""; position: absolute; inset: -10px; }
+      .tt-map-pin::after {
+        content: "";
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(255, 229, 156, 0.7);
+        animation: pinRipple 2.4s ease-out infinite;
+        pointer-events: none;
+      }
       .tt-map-pin.active {
         transform: translate(-50%, -50%) scale(1.26);
         background: linear-gradient(135deg, #fff, var(--gold-light));
@@ -3332,6 +3341,7 @@
         bottom: calc(100% + 7px);
         left: 50%;
         transform: translateX(-50%);
+        z-index: 2;
         white-space: nowrap;
         padding: 0.22rem 0.55rem;
         border-radius: 999px;
@@ -4032,6 +4042,12 @@
         background: radial-gradient(circle, #f5be3b, #a86c0e);
         color: #1d0e06;
         box-shadow: 0 0 0 6px rgba(182, 126, 24, 0.28), 0 4px 16px rgba(155, 105, 20, 0.55);
+      }
+      html[data-theme="light"] .tt-map-pin::after {
+        border-color: rgba(150, 27, 32, 0.65);
+      }
+      html[data-theme="light"] .tt-map-pin.active::after {
+        border-color: rgba(182, 126, 24, 0.78);
       }
       html[data-theme="light"] .tt-map-card {
         background: var(--tt-l-card);
